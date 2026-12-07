@@ -34,8 +34,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        securityManager = SecurityManager(this)
-
         rvApps = findViewById(R.id.rvApps)
         tvPermissionStatus = findViewById(R.id.tvPermissionStatus)
         btnFixPermissions = findViewById(R.id.btnFixPermissions)
@@ -49,6 +47,14 @@ class MainActivity : AppCompatActivity() {
         }
         rvApps.adapter = adapter
 
+        try {
+            securityManager = SecurityManager(this)
+            switchBiometric.isChecked = securityManager.isBiometricEnabled()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Toast.makeText(this, "SecurityManager error: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+
         btnFixPermissions.setOnClickListener {
             checkAndRequestPermissionsStepByStep()
         }
@@ -57,17 +63,20 @@ class MainActivity : AppCompatActivity() {
             showLockMethodDialog()
         }
 
-        switchBiometric.isChecked = securityManager.isBiometricEnabled()
         switchBiometric.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked && !BiometricHelper.canUseBiometric(this)) {
-                switchBiometric.isChecked = false
-                Toast.makeText(
-                    this,
-                    "මෙම උපාංගයේ Fingerprint සක්‍රිය කළ නොහැක",
-                    Toast.LENGTH_SHORT
-                ).show()
-            } else {
-                securityManager.setBiometricEnabled(isChecked)
+            try {
+                if (isChecked && !BiometricHelper.canUseBiometric(this)) {
+                    switchBiometric.isChecked = false
+                    Toast.makeText(
+                        this,
+                        "මෙම උපාංගයේ Fingerprint සක්‍රිය කළ නොහැක",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else if (::securityManager.isInitialized) {
+                    securityManager.setBiometricEnabled(isChecked)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
         }
 
@@ -79,68 +88,93 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         updatePermissionUI()
         loadAppsList()
-
-        if (PermissionHelper.hasUsageStatsPermission(this) && PermissionHelper.hasOverlayPermission(this)) {
-            startLockMonitorService()
-        }
     }
 
     private fun updatePermissionUI() {
-        val hasUsage = PermissionHelper.hasUsageStatsPermission(this)
-        val hasOverlay = PermissionHelper.hasOverlayPermission(this)
+        try {
+            val hasUsage = PermissionHelper.hasUsageStatsPermission(this)
+            val hasOverlay = PermissionHelper.hasOverlayPermission(this)
 
-        if (hasUsage && hasOverlay) {
-            tvPermissionStatus.text = "Permissions සක්‍රියයි — App Lock ක්‍රියාත්මකයි"
-            btnFixPermissions.visibility = View.GONE
-        } else {
-            val missing = mutableListOf<String>()
-            if (!hasUsage) missing.add("Usage Access")
-            if (!hasOverlay) missing.add("Display Over Other Apps")
-            tvPermissionStatus.text = "අවශ්‍ය Permissions: ${missing.joinToString(" + ")}"
-            btnFixPermissions.visibility = View.VISIBLE
+            if (hasUsage && hasOverlay) {
+                tvPermissionStatus.text = "Permissions සක්‍රියයි — App Lock ක්‍රියාත්මකයි"
+                btnFixPermissions.visibility = View.GONE
+                startLockMonitorService()
+            } else {
+                val missing = mutableListOf<String>()
+                if (!hasUsage) missing.add("Usage Access")
+                if (!hasOverlay) missing.add("Display Over Other Apps")
+                tvPermissionStatus.text = "අවශ්‍ය Permissions: ${missing.joinToString(" + ")}"
+                btnFixPermissions.visibility = View.VISIBLE
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            tvPermissionStatus.text = "Permission check error: ${e.message}"
         }
     }
 
     private fun checkAndRequestPermissionsStepByStep() {
-        when {
-            !PermissionHelper.hasUsageStatsPermission(this) -> {
-                Toast.makeText(this, "ලැයිස්තුවෙන් ඇප් එක තෝරා Usage Access Allow කරන්න", Toast.LENGTH_LONG).show()
-                PermissionHelper.openUsageStatsSettings(this)
+        try {
+            when {
+                !PermissionHelper.hasUsageStatsPermission(this) -> {
+                    Toast.makeText(this, "ලැයිස්තුවෙන් ඇප් එක තෝරා Usage Access Allow කරන්න", Toast.LENGTH_LONG).show()
+                    PermissionHelper.openUsageStatsSettings(this)
+                }
+                !PermissionHelper.hasOverlayPermission(this) -> {
+                    Toast.makeText(this, "Display over other apps Allow කරන්න", Toast.LENGTH_LONG).show()
+                    PermissionHelper.openOverlayPermissionSettings(this)
+                }
+                else -> {
+                    startLockMonitorService()
+                    Toast.makeText(this, "සියලු Permissions සූදානම්!", Toast.LENGTH_SHORT).show()
+                }
             }
-            !PermissionHelper.hasOverlayPermission(this) -> {
-                Toast.makeText(this, "Display over other apps Allow කරන්න", Toast.LENGTH_LONG).show()
-                PermissionHelper.openOverlayPermissionSettings(this)
-            }
-            else -> {
-                startLockMonitorService()
-                Toast.makeText(this, "සියලු Permissions සූදානම්!", Toast.LENGTH_SHORT).show()
-            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Toast.makeText(this, "Permission open error: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
     private fun startLockMonitorService() {
-        val serviceIntent = Intent(this, AppLockService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(serviceIntent)
-        } else {
-            startService(serviceIntent)
+        try {
+            val serviceIntent = Intent(this, AppLockService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
     private fun loadAppsList() {
-        val locked = securityManager.getLockedApps()
-        appList = InstalledAppsHelper.getUserLaunchableApps(this, locked)
-        adapter.updateItems(appList)
+        try {
+            if (::securityManager.isInitialized) {
+                val locked = securityManager.getLockedApps()
+                appList = InstalledAppsHelper.getUserLaunchableApps(this, locked)
+                adapter.updateItems(appList)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Toast.makeText(this, "Apps load error: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun toggleAppLock(item: AppItem) {
-        val newState = !item.isLocked
-        item.isLocked = newState
-        securityManager.setAppLocked(item.packageName, newState)
-        adapter.notifyDataSetChanged()
+        try {
+            val newState = !item.isLocked
+            item.isLocked = newState
+            if (::securityManager.isInitialized) {
+                securityManager.setAppLocked(item.packageName, newState)
+            }
+            adapter.notifyDataSetChanged()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     private fun showLockMethodDialog() {
+        if (!::securityManager.isInitialized) return
         val methods = arrayOf("PIN", "Pattern", "Password")
         val types = arrayOf(
             SecurityManager.TYPE_PIN,
@@ -175,7 +209,7 @@ class MainActivity : AppCompatActivity() {
                 val secret = input.text.toString().trim()
                 if (secret.length < 4) {
                     Toast.makeText(this, "අවම අකුරු/අංක 4ක්වත් ඇතුළත් කරන්න", Toast.LENGTH_SHORT).show()
-                } else {
+                } else if (::securityManager.isInitialized) {
                     securityManager.saveCredential(lockType, secret)
                     btnLockMethod.text = "Lock Method: $label"
                     Toast.makeText(this, "$label සාර්ථකව save වුණා", Toast.LENGTH_SHORT).show()
@@ -186,8 +220,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupSettingsBottomBanner() {
-        // Settings/Main screen එකේ පහළ banner container එක සූදානම් කිරීම.
-        // AdMob SDK dependency එකේ Ad Unit ID එක add කළාම මෙතනට AdView එක attach කරන්න පුළුවන්.
         bannerContainer.visibility = View.VISIBLE
     }
 
